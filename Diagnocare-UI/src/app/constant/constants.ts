@@ -47,12 +47,15 @@ export const controllerEndpoints = {
   testImport:    apiPath('TestImport'),
   template:   apiPath('template'),
   attendance: apiPath('attendance'),
-  /** GPS check-in / check-out, today, history, exception requests, kiosk QR. */
+  /** GPS check-in / check-out, today, history, exception requests. */
   attendanceCheckIn: apiPath('AttendanceCheckIn'),
   /** Admin dashboard, reports, exports and the exception queue. */
   attendanceAdmin: apiPath('AttendanceAdmin'),
   /** Admin setup: locations, shifts, enrolled devices. */
   attendanceSetup: apiPath('AttendanceSetup'),
+  faceKiosk: apiPath('FaceKiosk'),
+  kioskManagement: apiPath('KioskManagement'),
+  faceEnrollment: apiPath('FaceEnrollment'),
   salary:     apiPath('salary'),
   /**
    * Paid leave: accumulated balances and the year-end carry-forward. Its own controller
@@ -461,7 +464,8 @@ export const labSetupMenu = {
  */
 export const adminOptions: Record<string, { id: string; label: string; route: string; icon?: string; superAdminOnly?: boolean }> = {
   userDetails:   { id: 'userDetails',   label: 'User details',      route: 'users',           icon: 'fa-user-cog' },
-  attendance:    { id: 'attendance',    label: 'Attendance',         route: 'attendance',      icon: 'fa-calendar-check' },
+  // Attendance Management: register, face + GPS admin, kiosk links, requests (sections by role).
+  attendance:    { id: 'attendance',    label: 'Attendance',         route: 'attendance-management', icon: 'fa-calendar-check' },
   // Payroll is owner-only — an Admin must not be able to edit their own pay.
   salary:        { id: 'salary',        label: 'Salary',             route: 'salary',          icon: 'fa-money-bill-wave', superAdminOnly: true },
   // Discounts above the lab limit wait here for the owner's decision.
@@ -489,7 +493,8 @@ export const userOptions: Record<string, {
   id: string; label: string; route: string; icon?: string;
   access: 'myAttendance' | 'myVisits' | 'mySalary' | 'myHolidays';
 }> = {
-  myAttendance: { id: 'myAttendance', label: 'My Attendance',    route: 'my-attendance', icon: 'fa-calendar-check', access: 'myAttendance' },
+  // The same Attendance Management page; a staff member sees only their own sections there.
+  myAttendance: { id: 'myAttendance', label: 'Attendance',       route: 'attendance-management', icon: 'fa-calendar-check', access: 'myAttendance' },
   myVisits:     { id: 'myVisits',     label: 'My Visits',        route: 'my-visits',     icon: 'fa-route',          access: 'myVisits'     },
   mySalary:     { id: 'mySalary',     label: 'My Salary',        route: 'my-salary',     icon: 'fa-money-bill-wave', access: 'mySalary'    },
   myHolidays:   { id: 'myHolidays',   label: 'Holiday Calendar', route: 'my-holidays',   icon: 'fa-calendar-alt',   access: 'myHolidays'   },

@@ -11,6 +11,7 @@ import { roleGuard } from './core/guards/role.guard';
 import { pinExpiryGuard } from './core/guards/pin-expiry.guard';
 import { pinSetupGuard } from './core/guards/pin-setup.guard';
 import { Role } from './constant/enums';
+import { ATTENDANCE_PAGE_ROLES, ATTENDANCE_TAB_ROLES } from './component/attendance-management/attendance-access';
 
 export const routes: Routes = [
   // Public (no header)
@@ -214,14 +215,21 @@ export const routes: Routes = [
         loadComponent: () => import('./component/lab-profile/lab-profile.component').then(m => m.LabProfileComponent),
         canActivate: [roleGuard(Role.Super_Admin.id)] },
 
-      // Attendance / Salary / Holidays — Admin+
-      // Attendance administration — Super Admin ONLY. An Admin records their own
-      // attendance and raises corrections through the User Panel like any other
-      // staff member; the Super Admin approves them. Letting an Admin open the
-      // all-staff module would also let them approve their own corrections.
-      { path: 'attendance', title: 'Attendance',
-        loadComponent: () => import('./component/attendance/attendance.component').then(m => m.AttendanceComponent),
-        canActivate: [roleGuard(Role.Admin.id, Role.Super_Admin.id)] },
+      // Attendance Management — ONE page for own attendance (punching is kiosk-only), requests, the all-staff
+      // register (Super Admin only), face + GPS administration and kiosk links. Which sections a
+      // role sees is decided by ATTENDANCE_TAB_ROLES, which mirrors the API policies; the guard
+      // admits every role that can open at least one section.
+      { path: 'attendance-management', title: 'Attendance',
+        loadComponent: () => import('./component/attendance-management/attendance-management.component').then(m => m.AttendanceManagementComponent),
+        canActivate: [roleGuard(...ATTENDANCE_PAGE_ROLES)] },
+      // The former separate pages, kept as addresses so bookmarks and links still work.
+      // The /kiosk/:token kiosk links are a different, top-level route and are unaffected.
+      { path: 'attendance',       pathMatch: 'full', redirectTo: '/attendance-management?tab=register' },
+      { path: 'my-attendance',    pathMatch: 'full', redirectTo: '/attendance-management?tab=mine' },
+      { path: 'check-in',         pathMatch: 'full', redirectTo: '/attendance-management?tab=mine' },
+      { path: 'gps-attendance',   pathMatch: 'full', redirectTo: '/attendance-management?tab=admin' },
+      { path: 'kiosk-management', pathMatch: 'full', redirectTo: '/attendance-management?tab=kiosks' },
+      { path: 'attendance-requests', pathMatch: 'full', redirectTo: '/attendance-management?tab=requests' },
       // Payroll is owner-only: an Admin with salary access could edit their own pay.
       // Mirrors SalaryController, where every administrative action is SuperAdminOnly.
       { path: 'salary', title: 'Salary',
@@ -248,24 +256,8 @@ export const routes: Routes = [
       // (User, Assistant, Collection Boy, Doctor). Read-only versions of the
       // admin Attendance / Holiday / Visit / Salary modules, scoped to the user.
 
-      // My Attendance — read-only self-service view (doctors, collection boys, lab staff)
-      // Admin included: attendance administration is Super Admin only, so this is
-      // an Admin's own record of their attendance. Backed by GetMyWeekly /
-      // GetMyMonthly, which are [Authorize(Policy = "AllStaffRoles")] and already
-      // answer an Admin correctly.
-      // GPS check-in / check-out. Also the target of the kiosk QR deep link
-      // (/check-in?token=…), so the phone's own camera lands here already signed in.
-      { path: 'check-in', title: 'Check in / out',
-        loadComponent: () => import('./component/gps-attendance/gps-check-in.component').then(m => m.GpsCheckInComponent),
-        canActivate: [roleGuard(Role.Admin.id, Role.Receptionist.id, Role.Assistant.id, Role.Collection_Boy.id, Role.Doctor.id, Role.Super_Admin.id)] },
-      // GPS attendance administration: dashboard, reports, exception approvals, locations,
-      // kiosk screens. Mirrors the API's AttendanceCorrection policy (Admin + Super Admin).
-      { path: 'gps-attendance', title: 'GPS Attendance',
-        loadComponent: () => import('./component/gps-attendance/gps-attendance-admin.component').then(m => m.GpsAttendanceAdminComponent),
-        canActivate: [roleGuard(Role.Admin.id, Role.Super_Admin.id)] },
-      { path: 'my-attendance', title: 'My Attendance',
-        loadComponent: () => import('./component/my-attendance/my-attendance.component').then(m => m.MyAttendanceComponent),
-        canActivate: [roleGuard(Role.Admin.id, Role.Receptionist.id, Role.Assistant.id, Role.Collection_Boy.id, Role.Doctor.id, Role.Super_Admin.id)] },
+      // My Attendance, GPS attendance admin and Kiosk links are sections of
+      // Attendance Management now (see 'attendance-management' above).
 
       // My Holidays — reuses HolidayComponent, which renders read-only for non-admins
       { path: 'my-holidays', title: 'Holiday Calendar',
@@ -299,22 +291,19 @@ export const routes: Routes = [
         loadComponent: () => import('./component/promotions/promotions.component').then(m => m.PromotionsComponent),
         canActivate: [roleGuard(Role.Admin.id, Role.Super_Admin.id)] },
 
-      // Attendance Requests — ONE shared surface for every authenticated role.
-      // The components branch on TokenService.isAdmin(): users see/manage their own
-      // requests; admins see all requests and can approve/reject. Order matters:
-      // 'new' must precede the ':id' param routes.
-      { path: 'attendance-requests', title: 'Attendance Requests',
-        loadComponent: () => import('./component/attendance-request/requests-list/requests-list.component').then(m => m.RequestsListComponent),
-        canActivate: [roleGuard(Role.Admin.id, Role.Receptionist.id, Role.Assistant.id, Role.Collection_Boy.id, Role.Doctor.id, Role.Super_Admin.id)] },
+      // Attendance request pages (new / edit / detail). The list is the Requests section of
+      // Attendance Management, which /attendance-requests redirects to. Users see/manage their own
+      // requests; the Super Admin reviews everyone's (API: SuperAdminOnly). Order matters: 'new'
+      // must precede the ':id' param routes.
       { path: 'attendance-requests/new', title: 'New Attendance Request',
         loadComponent: () => import('./component/attendance-request/request-form/request-form.component').then(m => m.RequestFormComponent),
-        canActivate: [roleGuard(Role.Admin.id, Role.Receptionist.id, Role.Assistant.id, Role.Collection_Boy.id, Role.Doctor.id, Role.Super_Admin.id)] },
+        canActivate: [roleGuard(...ATTENDANCE_TAB_ROLES.requests)] },
       { path: 'attendance-requests/:id/edit', title: 'Edit Attendance Request',
         loadComponent: () => import('./component/attendance-request/request-form/request-form.component').then(m => m.RequestFormComponent),
-        canActivate: [roleGuard(Role.Admin.id, Role.Receptionist.id, Role.Assistant.id, Role.Collection_Boy.id, Role.Doctor.id, Role.Super_Admin.id)] },
+        canActivate: [roleGuard(...ATTENDANCE_TAB_ROLES.requests)] },
       { path: 'attendance-requests/:id', title: 'Attendance Request',
         loadComponent: () => import('./component/attendance-request/request-detail/request-detail.component').then(m => m.RequestDetailComponent),
-        canActivate: [roleGuard(Role.Admin.id, Role.Receptionist.id, Role.Assistant.id, Role.Collection_Boy.id, Role.Doctor.id, Role.Super_Admin.id)] },
+        canActivate: [roleGuard(...ATTENDANCE_TAB_ROLES.requests)] },
 
       // Access denied — reachable by every authenticated role by design. Sits inside
       // the layout so the header stays available and the user can navigate away
@@ -348,12 +337,11 @@ export const routes: Routes = [
     loadComponent: () => import('./shared/simple/showcase/simple-ui-showcase.component')
       .then(m => m.SimpleUiShowcaseComponent)
   },
-  // Attendance kiosk display + enrolment. Deliberately outside the authenticated shell:
-  // the wall screen has no signed-in user and authenticates with an enrolled device token.
-  { path: 'attendance-kiosk/enrol', title: 'Screen enrolment',
-    loadComponent: () => import('./component/gps-attendance/attendance-kiosk.component').then(m => m.KioskEnrolComponent) },
-  { path: 'attendance-kiosk', title: 'Attendance display',
-    loadComponent: () => import('./component/gps-attendance/attendance-kiosk.component').then(m => m.AttendanceKioskComponent) },
+  // Kiosk attendance, reached through an administrator-generated link. Deliberately outside the
+  // authenticated shell: the shared screen has no signed-in user. The token in the URL is the kiosk's
+  // credential; the API binds it to the first browser that opens it and checks revocation on every call.
+  { path: 'kiosk/:token', title: 'Kiosk attendance',
+    loadComponent: () => import('./component/gps-attendance/face-kiosk.component').then(m => m.FaceKioskComponent) },
   // Fallback
   { path: '**', redirectTo: 'login' }
 ];

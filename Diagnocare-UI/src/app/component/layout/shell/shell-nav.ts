@@ -90,15 +90,12 @@ export function buildNavSections(ctx: NavContext): NavSection[] {
 
   const mine: NavItem[] = ctx.userOptions.map(o => item(o.label, o.route, o.icon ?? 'fa-circle'));
 
-  // GPS attendance: every signed-in role checks themselves in; admins also get the
-  // dashboard, reports and the exception queue.
-  if (a.attendanceRequests) mine.push(item('Check in / out', 'check-in', 'fa-location-dot'));
-  if (a.adminPanel) team.push(item('GPS attendance', 'gps-attendance', 'fa-map-location-dot'));
-
-  // Attendance requests: admins review everyone's, everyone else raises their own.
+  // Attendance: one entry for check-in, own attendance, requests, the register, face + GPS admin and
+  // kiosk links; the page shows each role only its own sections. Admins usually already have it from
+  // adminOptions and staff from userOptions (same route, so dedupe keeps one); this covers any role
+  // that has attendance requests but neither of those.
   if (a.attendanceRequests) {
-    (a.adminPanel ? team : mine).push(
-      item(a.adminPanel ? 'Attendance requests' : 'My attendance requests', 'attendance-requests', 'fa-calendar-plus'));
+    (a.adminPanel ? team : mine).push(item('Attendance', 'attendance-management', 'fa-calendar-check'));
   }
 
   // Account pages close the "My things" section, so it is the same place for every role.

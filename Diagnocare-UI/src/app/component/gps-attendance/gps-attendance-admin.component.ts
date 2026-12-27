@@ -1,25 +1,29 @@
 import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { RouterModule } from '@angular/router';
 import { ToastrService } from 'ngx-toastr';
 
 import {
-  GpsAttendanceService, GpsDashboard, GpsDailyRow, GpsException, GpsLocation, GpsDevice, GpsMonthlyReport,
+  AttendanceMethods, GpsAttendanceService, GpsDashboard, GpsDailyRow, GpsException, GpsLocation, GpsDevice, GpsMonthlyReport,
 } from 'src/app/services/attendanceServices/gps-attendance.service';
+import { FaceEnrolmentComponent } from './face-enrolment.component';
+import { MissingCheckOutReviewComponent } from './missing-check-out-review.component';
 
-type Tab = 'dashboard' | 'exceptions' | 'locations' | 'devices';
+type Tab = 'dashboard' | 'exceptions' | 'missing' | 'locations' | 'devices' | 'methods' | 'faces';
 
-/** Admin view of GPS attendance: dashboard + reports, exception queue, locations, kiosk devices. */
+/** Admin view of face + GPS attendance: dashboard + reports, exception queue, locations, devices, face enrolment. */
 @Component({
   selector: 'app-gps-attendance-admin',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, RouterModule, FaceEnrolmentComponent, MissingCheckOutReviewComponent],
   template: `
   <div class="ga">
     <h2>GPS attendance</h2>
     <nav class="ga-tabs" role="tablist">
       <button *ngFor="let t of tabs" role="tab" [class.on]="tab === t.id" (click)="open(t.id)">
         {{ t.label }}<span class="badge" *ngIf="t.id === 'exceptions' && (dash?.pendingExceptions ?? 0) > 0">{{ dash?.pendingExceptions }}</span>
+        <span class="badge" *ngIf="t.id === 'missing' && missingPending > 0">{{ missingPending }}</span>
       </button>
     </nav>
 
@@ -101,14 +105,18 @@ type Tab = 'dashboard' | 'exceptions' | 'locations' | 'devices';
       </article>
     </section>
 
+    <section *ngIf="tab === 'missing'">
+      <app-missing-check-out-review (changed)="loadMissingPending()" />
+    </section>
+
     <!-- ── Locations ─────────────────────────────────────────────── -->
     <section *ngIf="tab === 'locations'">
       <table *ngIf="locations.length">
-        <thead><tr><th>Name</th><th>Type</th><th>Radius</th><th>QR</th><th>Active</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Type</th><th>Radius</th><th>Coordinates</th><th>Active</th><th></th></tr></thead>
         <tbody><tr *ngFor="let l of locations">
           <td>{{ l.name }}</td><td>{{ l.locationType === 2 ? 'Field' : 'Office' }}</td>
           <td>{{ l.radiusMetres }} m{{ l.usingDefaultRadius ? ' (default)' : '' }}</td>
-          <td>{{ l.requireQr ? 'GPS + QR' : 'GPS only' }}</td><td>{{ l.isActive ? 'Yes' : 'No' }}</td>
+          <td>{{ l.latitude | number:'1.5-5' }}, {{ l.longitude | number:'1.5-5' }}</td><td>{{ l.isActive ? 'Yes' : 'No' }}</td>
           <td><button (click)="editLocation(l)">Edit</button></td></tr></tbody>
       </table>
 
@@ -125,26 +133,33 @@ type Tab = 'dashboard' | 'exceptions' | 'locations' | 'devices';
         <label>Type
           <select name="t" [(ngModel)]="form.locationType"><option [ngValue]="1">Office</option><option [ngValue]="2">Field / project site</option></select>
         </label>
-        <label class="ck"><input name="q" type="checkbox" [(ngModel)]="form.requireQr"> Require the kiosk QR code (untick for GPS-only)</label>
         <label class="ck"><input name="ac" type="checkbox" [(ngModel)]="form.isActive"> Active</label>
         <button type="submit">Save location</button>
         <button type="button" (click)="resetForm()">Clear</button>
       </form>
     </section>
 
+    <!-- ── Methods ──────────────────────────────────────────────── -->
+    <section *ngIf="tab === 'methods'">
+      <form class="ga-form" (ngSubmit)="saveMethods()" *ngIf="methods as m">
+        <label class="ck"><input name="face" type="checkbox" [(ngModel)]="m.faceKioskEnabled"
+               [disabled]="!m.faceKioskAvailable && !m.faceKioskEnabled"> Kiosk links (shared screens: face recognition + blink + GPS, no employee ID)</label>
+        <p class="note" *ngIf="!m.faceKioskAvailable">Kiosks can be switched on once the face recognition models load on the server.</p>
+        <p>Attendance is marked only at kiosk links. Employees cannot check in or out from their own phone or computer.</p>
+        <p>With kiosks switched off, nobody can check in (a check-in exception request is refused too); check-out and exception requests for check-out stay available so an open day can be finished.</p>
+        <p>Manual marking by an administrator is always available.</p>
+        <button type="submit">Save methods</button>
+      </form>
+    </section>
+
+    <section *ngIf="tab === 'faces'"><app-face-enrolment></app-face-enrolment></section>
+
     <!-- ── Devices ───────────────────────────────────────────────── -->
     <section *ngIf="tab === 'devices'">
-      <p>A kiosk is the wall screen that shows the QR code. Enrol it once, open the link on that screen, and leave it running.</p>
-      <div class="ga-bar">
-        <label>Kiosk for
-          <select [(ngModel)]="kioskLocation"><option *ngFor="let l of locations" [ngValue]="l.locationId">{{ l.name }}</option></select>
-        </label>
-        <label>Label <input [(ngModel)]="kioskLabel" placeholder="Reception tablet"></label>
-        <button (click)="enrolKiosk()" [disabled]="!kioskLocation">Enrol kiosk</button>
-      </div>
-      <div class="ga-card" *ngIf="enrolLink">
-        <b>Open this link on the kiosk screen (shown once):</b>
-        <input readonly [value]="enrolLink" (focus)="$any($event.target).select()">
+      <div class="ga-card">
+        <b>Shared kiosk screens</b>
+        <p>Kiosks are managed as secure links: generate, copy, deactivate, revoke or regenerate them, and see their location and history.</p>
+        <a routerLink="/attendance-management" [queryParams]="{ tab: 'kiosks' }" class="ga-linkbtn">Open Kiosk links →</a>
       </div>
       <table *ngIf="devices.length">
         <thead><tr><th>Type</th><th>Label</th><th>Location</th><th>Expires</th><th>Last used</th><th></th></tr></thead>
@@ -178,12 +193,15 @@ type Tab = 'dashboard' | 'exceptions' | 'locations' | 'devices';
     .ga-form{display:grid;gap:8px;max-width:480px;margin-top:18px}.ga-form label{display:flex;flex-direction:column;gap:3px}
     .ga-form .ck{flex-direction:row;align-items:center;gap:8px}.ga-two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
     input,select{padding:7px;border:1px solid #c6ccd4;border-radius:6px}.note{color:#8a5a00}
+    .ga-linkbtn{display:inline-block;margin-top:6px;padding:7px 14px;border-radius:8px;background:#1a5fb4;color:#fff;text-decoration:none}
   `],
 })
 export class GpsAttendanceAdminComponent implements OnInit {
   readonly tabs: { id: Tab; label: string }[] = [
     { id: 'dashboard', label: 'Dashboard & reports' }, { id: 'exceptions', label: 'Exceptions' },
-    { id: 'locations', label: 'Locations' }, { id: 'devices', label: 'Kiosk screens' },
+    { id: 'missing', label: 'Missing check-outs' },
+    { id: 'locations', label: 'Locations' }, { id: 'devices', label: 'Devices & kiosks' },
+    { id: 'methods', label: 'Methods' }, { id: 'faces', label: 'Face enrolment' },
   ];
   tab: Tab = 'dashboard';
 
@@ -201,19 +219,24 @@ export class GpsAttendanceAdminComponent implements OnInit {
   form: Partial<GpsLocation> = this.blank();
 
   devices: GpsDevice[] = [];
-  kioskLocation = 0;
-  kioskLabel = '';
-  enrolLink = '';
+  methods?: AttendanceMethods;
 
   constructor(private svc: GpsAttendanceService, private toastr: ToastrService) {}
 
-  ngOnInit(): void { this.loadDashboard(); this.loadLocations(); }
+  missingPending = 0;
+
+  ngOnInit(): void { this.loadDashboard(); this.loadLocations(); this.loadMissingPending(); }
+
+  loadMissingPending(): void {
+    this.svc.missingCheckOutPendingCount().subscribe({ next: r => (this.missingPending = r.count), error: () => (this.missingPending = 0) });
+  }
 
   open(t: Tab): void {
     this.tab = t;
     if (t === 'exceptions') this.loadExceptions();
     if (t === 'locations' || t === 'devices') this.loadLocations();
     if (t === 'devices') this.loadDevices();
+    if (t === 'methods') this.loadMethods();
   }
 
   worked(m?: number): string { return m == null ? '' : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; }
@@ -258,10 +281,10 @@ export class GpsAttendanceAdminComponent implements OnInit {
 
   // ── Locations ──
   private blank(): Partial<GpsLocation> {
-    return { locationId: 0, name: '', address: '', latitude: undefined, longitude: undefined, radiusMetres: 0, isActive: true, locationType: 1, requireQr: true };
+    return { locationId: 0, name: '', address: '', latitude: undefined, longitude: undefined, radiusMetres: 0, isActive: true, locationType: 1 };
   }
 
-  loadLocations(): void { this.svc.locations().subscribe(l => { this.locations = l; if (!this.kioskLocation && l.length) this.kioskLocation = l[0].locationId; }); }
+  loadLocations(): void { this.svc.locations().subscribe(l => (this.locations = l)); }
   editLocation(l: GpsLocation): void { this.form = { ...l }; window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }); }
   resetForm(): void { this.form = this.blank(); }
 
@@ -281,18 +304,24 @@ export class GpsAttendanceAdminComponent implements OnInit {
     });
   }
 
-  // ── Devices ──
-  loadDevices(): void { this.svc.devices().subscribe(d => (this.devices = d)); }
-
-  enrolKiosk(): void {
-    this.svc.enrolDevice({ userId: 0, isKiosk: true, locationId: this.kioskLocation, label: this.kioskLabel || 'Kiosk' }).subscribe({
-      next: r => {
-        this.enrolLink = `${location.origin}/attendance-kiosk/enrol?token=${encodeURIComponent(r.token)}`;
-        this.loadDevices();
-      },
-      error: err => this.toastr.warning(err?.error?.message ?? 'Could not enrol the kiosk.'),
+  // ── Methods ──
+  loadMethods(): void {
+    this.svc.methods().subscribe({
+      next: m => (this.methods = m),
+      error: () => this.toastr.warning('Could not load attendance methods.'),
     });
   }
+
+  saveMethods(): void {
+    if (!this.methods) return;
+    this.svc.saveMethods(this.methods).subscribe({
+      next: r => this.toastr.success(r.message),
+      error: err => { this.toastr.warning(err?.error?.message ?? 'Could not save the methods.'); this.loadMethods(); },
+    });
+  }
+
+  // ── Devices ──
+  loadDevices(): void { this.svc.devices().subscribe(d => (this.devices = d)); }
 
   revoke(d: GpsDevice): void {
     const reason = prompt('Reason for revoking this device?');

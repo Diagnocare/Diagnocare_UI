@@ -19,7 +19,7 @@ import {
 } from 'src/app/models/attendance/attendance-record.dto';
 import { WeeklyAttendanceResponseDTO } from 'src/app/models/attendance/user-weekly-attendance.dto';
 import { AttendanceCell, AttendanceRow } from '../../models/attendance/my-attendance-grid.model';
-import { GpsCheckInComponent } from '../gps-attendance/gps-check-in.component';
+import { AttendanceTodayComponent } from '../gps-attendance/attendance-today.component';
 
 // ── Internal grid types ───────────────────────────────────────────────────────
 
@@ -28,7 +28,7 @@ import { GpsCheckInComponent } from '../gps-attendance/gps-check-in.component';
   templateUrl: './my-attendance.component.html',
   styleUrls: ['./my-attendance.component.scss'],
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, LoadingSpinnerComponent, GpsCheckInComponent],
+  imports: [CommonModule, FormsModule, RouterModule, LoadingSpinnerComponent, AttendanceTodayComponent],
   providers: [DatePipe],
 })
 export class MyAttendanceComponent implements OnInit, OnDestroy {
