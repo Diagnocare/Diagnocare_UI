@@ -26,11 +26,15 @@ export const NOT_RECOGNISED = 'Face not recognized. Please contact your administ
 /** API FaceAttemptDecision.Review: only a supervisor can take this further. */
 const REVIEW = 2;
 /** Failure reasons worth another try: no usable face or not recognised (27), no blink (28). */
-const RETRYABLE = [13, 27, 28];
+const RETRYABLE = [13, 27, 28, 32];
+/** Used when the server does not say how long the confirmation stays up. */
+const DEFAULT_CONFIRM_SECONDS = 15;
+/** API KioskAttendanceStatus.CheckedIn. */
+const CHECKED_IN = 2;
 /** API AttendanceFailureReason.LocationCheckRequired: the pass expired or is not valid. */
 const LOCATION_CHECK_REQUIRED = 31;
 
-type Step = 'loading' | 'locating' | 'location' | 'locked' | 'standby' | 'camera' | 'busy' | 'result';
+type Step = 'loading' | 'locating' | 'location' | 'locked' | 'standby' | 'camera' | 'busy' | 'confirm' | 'result';
 type LocationProblem = 'denied' | 'outside' | 'unavailable';
 
 interface Outcome {
@@ -48,6 +52,18 @@ interface Outcome {
   unknown?: boolean;
   /** The answer to the first send never arrived: send the same punch (same key) again. */
   resend?: boolean;
+}
+
+/** A recognised employee being asked to confirm. Nothing has been recorded. */
+interface Confirmation {
+  token: string;
+  name: string;
+  userId?: number;
+  position?: string;
+  /** 1 = check in, 2 = check out. */
+  action: number;
+  checkedIn: boolean;
+  checkInAt?: string;
 }
 
 /**
@@ -138,6 +154,31 @@ interface Outcome {
         <p class="fk-note">Your face is used only to record attendance.</p>
       </section>
 
+      <section *ngSwitchCase="'confirm'" class="fk-confirm" role="alertdialog" aria-labelledby="fk-confirm-title">
+        <div class="fk-avatar" aria-hidden="true">{{ initials }}</div>
+        <h1 id="fk-confirm-title">Welcome, {{ confirmation?.name }}!</h1>
+        <p class="fk-who">
+          <span>Employee ID {{ confirmation?.userId }}</span>
+          <span *ngIf="confirmation?.position">{{ confirmation?.position }}</span>
+        </p>
+        <p class="fk-badge fk-status">
+          Current status: {{ confirmation?.checkedIn ? 'Checked in' : 'Not checked in' }}
+          <ng-container *ngIf="confirmation?.checkedIn && confirmation?.checkInAt"> · since {{ confirmation?.checkInAt }}</ng-container>
+        </p>
+        <p class="fk-message">
+          {{ confirmation?.action === 2
+              ? 'You are currently checked in. Do you want to check out?'
+              : 'Face verified. Do you want to check in?' }}
+        </p>
+        <div class="fk-choices">
+          <button type="button" class="fk-yes" (click)="confirmYes(); $event.stopPropagation()">
+            {{ confirmation?.action === 2 ? 'YES, CHECK OUT' : 'YES, CHECK IN' }}
+          </button>
+          <button type="button" class="fk-no" (click)="confirmNo(); $event.stopPropagation()">NO, CANCEL</button>
+        </div>
+        <p class="fk-note" aria-live="off">Nothing is recorded unless you press Yes. Returning to the start in {{ confirmLeft }} s.</p>
+      </section>
+
       <section *ngSwitchCase="'busy'" role="status">
         <span class="spin" aria-hidden="true"></span>
         <h1>{{ busyText }}</h1>
@@ -207,6 +248,14 @@ interface Outcome {
              display:flex;align-items:center;justify-content:center}
     .fk-ok .fk-mark{background:#1a7f4b;animation:pop .35s ease-out}.fk-bad .fk-mark{background:#b3541e}
     @keyframes pop{from{transform:scale(.6);opacity:0}}
+    .fk-confirm{max-width:640px}
+    .fk-avatar{width:104px;height:104px;border-radius:50%;margin:0 auto 14px;display:flex;align-items:center;justify-content:center;
+               background:#2c4a73;font-size:2.6rem;font-weight:700;letter-spacing:.04em}
+    .fk-status{background:rgba(245,184,61,.2);color:#ffd98a}
+    .fk-choices{display:grid;gap:14px;margin-top:22px}
+    .fk-choices button{min-height:96px;font-size:1.9rem;font-weight:700;border-radius:18px;width:100%}
+    .fk-yes{background:#1a7f4b;color:#fff}
+    .fk-no{background:#fff;color:#0f1b2d}
     .fk-who{display:flex;justify-content:center;flex-wrap:wrap;gap:6px 16px;color:#b8c4d6;font-size:1.1rem;margin:-6px 0 12px}
     .fk-badge{display:inline-block;padding:8px 18px;border-radius:999px;background:rgba(53,208,127,.2);color:#8ff0bd;font-size:1.3rem;font-weight:700;margin:0 0 8px}
     .fk-message{font-size:1.25rem}
@@ -237,6 +286,11 @@ export class FaceKioskComponent implements OnInit, OnDestroy {
   /** 0 finding the face, 1 waiting for the blink, 2 blink seen and recognising. */
   stage = 0;
   outcome?: Outcome;
+  confirmation?: Confirmation;
+  confirmLeft = DEFAULT_CONFIRM_SECONDS;
+  private confirmTimer?: ReturnType<typeof setInterval>;
+  /** The confirm request in flight or lost: sent again unchanged (same token), so it records once. */
+  private pendingConfirm?: { confirmationToken: string };
 
   gpsState: 'ok' | 'bad' | 'pending' | 'idle' = 'idle';
   gpsText = 'Location not checked';
@@ -266,6 +320,7 @@ export class FaceKioskComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     clearTimeout(this.timer);
+    clearInterval(this.confirmTimer);
     clearTimeout(this.renewTimer);
     clearInterval(this.heartbeat);
     clearInterval(this.challengeTimer);
@@ -402,7 +457,7 @@ export class FaceKioskComponent implements OnInit, OnDestroy {
   /** Renews the pass in the background, but never while someone is in the middle of a check. */
   private async renew(): Promise<void> {
     if (this.renewing || this.step === 'locked' || this.step === 'location' || this.step === 'locating') return;
-    if (this.step === 'busy' || (this.step === 'camera' && this.stage > 0)) {
+    if (this.step === 'busy' || this.step === 'confirm' || (this.step === 'camera' && this.stage > 0)) {
       this.scheduleRenewal(PASS_RENEW_RETRY_SECONDS * 1000);
       return;
     }
@@ -465,6 +520,7 @@ export class FaceKioskComponent implements OnInit, OnDestroy {
   }
 
   resend(): void {
+    if (this.pendingConfirm) { void this.sendConfirm(); return; }
     if (!this.pending) return;
     this.wait('Recognising your face…');
     this.svc.kioskIdentify(this.token, this.pending).subscribe({
@@ -490,6 +546,7 @@ export class FaceKioskComponent implements OnInit, OnDestroy {
     if (this.step === 'locked' || this.step === 'location') return;
     this.outcome = undefined;
     this.pending = undefined;
+    this.pendingConfirm = undefined;
     this.openCamera();
   }
 
@@ -498,6 +555,10 @@ export class FaceKioskComponent implements OnInit, OnDestroy {
     if (result.failureReason === LOCATION_CHECK_REQUIRED) {
       // The server no longer accepts the pass (expired, or the kiosk was moved): check once more.
       void this.locate();
+      return;
+    }
+    if (result.requiresConfirmation && result.confirmationToken && result.fullName) {
+      this.askToConfirm(result);
       return;
     }
     this.show({
@@ -511,6 +572,78 @@ export class FaceKioskComponent implements OnInit, OnDestroy {
       lateMinutes: result.success && result.action === 1 ? result.lateMinutes : 0,
       retry: !result.success && result.decision !== REVIEW && RETRYABLE.includes(result.failureReason),
       unknown: !result.success && result.userId == null && result.message === NOT_RECOGNISED,
+    });
+  }
+
+  get initials(): string {
+    return (this.confirmation?.name ?? '').split(/\s+/).map(w => w[0] ?? '').join('').slice(0, 2).toUpperCase();
+  }
+
+  // ── Confirmation: face matching only identifies; the employee decides ───────
+  private askToConfirm(result: FacePunchResult): void {
+    clearTimeout(this.timer);
+    this.stopCamera();
+    this.confirmation = {
+      token: result.confirmationToken!,
+      name: result.fullName!,
+      userId: result.userId,
+      position: result.position,
+      action: result.action ?? 1,
+      checkedIn: result.currentStatus === CHECKED_IN,
+      checkInAt: result.checkInAt,
+    };
+    this.confirmLeft = result.confirmTimeoutSeconds ?? DEFAULT_CONFIRM_SECONDS;
+    this.step = 'confirm';
+    clearInterval(this.confirmTimer);
+    this.confirmTimer = setInterval(() => {
+      if (--this.confirmLeft <= 0) this.dismissConfirmation(true);
+    }, 1000);
+  }
+
+  /** "No", or no answer in time: back to the ready screen, with nothing recorded. */
+  confirmNo(): void { this.dismissConfirmation(false); }
+
+  private dismissConfirmation(timedOut: boolean): void {
+    clearInterval(this.confirmTimer);
+    const c = this.confirmation;
+    this.confirmation = undefined;
+    this.pendingConfirm = undefined;
+    this.pending = undefined;
+    if (this.step !== 'confirm') return;
+    // Audit only; a failure to log changes nothing for the employee.
+    if (c) this.svc.kioskCancel(this.token, { confirmationToken: c.token, timedOut }).subscribe({ error: () => {} });
+    this.step = 'standby';
+  }
+
+  /** "Yes": the only thing that records attendance. A second tap is ignored (the screen is busy). */
+  confirmYes(): void {
+    const c = this.confirmation;
+    if (!c || this.step !== 'confirm') return;
+    clearInterval(this.confirmTimer);
+    this.pendingConfirm = { confirmationToken: c.token };
+    void this.sendConfirm();
+  }
+
+  private async sendConfirm(): Promise<void> {
+    if (!this.pendingConfirm) return;
+    this.wait('Recording your attendance…');
+    if (!this.hasPass() && !(await this.checkLocation())) return;
+    this.svc.kioskConfirm(this.token, { ...this.pendingConfirm, locationPass: this.pass! }).subscribe({
+      next: result => {
+        this.pendingConfirm = undefined;
+        this.confirmation = undefined;
+        this.showPunch({ ...result, requiresConfirmation: false });
+      },
+      error: err => {
+        if (err?.status === 401 || err?.status === 403) { this.lock(this.describe(err)); return; }
+        // No answer: it may or may not have been recorded. Sending the same confirmation again
+        // finds out and never records twice.
+        const lost = err?.status === 0 || err?.status >= 500;
+        if (!lost) this.pendingConfirm = undefined;
+        this.show({ ok: false, message: lost
+          ? 'The answer did not arrive, so it is not known whether this was recorded. Press Send again.'
+          : this.describe(err), resend: lost });
+      },
     });
   }
 
@@ -534,6 +667,7 @@ export class FaceKioskComponent implements OnInit, OnDestroy {
 
   private lock(reason: string): void {
     clearTimeout(this.timer);
+    clearInterval(this.confirmTimer);
     this.stopCamera();
     this.lockReason = reason;
     this.step = 'locked';

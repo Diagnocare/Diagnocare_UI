@@ -20,7 +20,9 @@ describe('FaceKioskComponent', () => {
   // Component logic only: the camera step is never rendered, so no real camera is opened.
   function create(token = TOKEN) {
     const svc = jasmine.createSpyObj<GpsAttendanceService>('svc',
-      ['kioskInfo', 'kioskLocationCheck', 'kioskChallenge', 'kioskIdentify', 'getPosition']);
+      ['kioskInfo', 'kioskLocationCheck', 'kioskChallenge', 'kioskIdentify', 'kioskConfirm', 'kioskCancel', 'getPosition']);
+    svc.kioskConfirm.and.returnValue(of(success));
+    svc.kioskCancel.and.returnValue(of(undefined));
     svc.kioskInfo.and.returnValue(of({ name: 'Reception', locationName: 'Main lab', radiusMetres: 150, maxAccuracyMetres: 100, faceAvailable: true }));
     svc.kioskLocationCheck.and.returnValue(of(verified));
     svc.kioskChallenge.and.returnValue(of({ challenge: 'c1', type: 'Blink', expiresInSeconds: 90 }));
@@ -259,6 +261,73 @@ describe('FaceKioskComponent', () => {
     expect(component.outcome?.ok).toBeTrue();
     done(component);
   }));
+
+  describe('confirmation', () => {
+    const asked = {
+      success: false, decision: 1, failureReason: 0, message: 'You are already checked in.', fullName: 'Asha V.', userId: 7,
+      action: 2, requiresConfirmation: true, confirmationToken: 'kconf1.tok', confirmTimeoutSeconds: 15,
+      currentStatus: 2, checkInAt: '09:00', lateMinutes: 0,
+    };
+
+    function recognised() {
+      const ctx = create();
+      flushMicrotasks();
+      ctx.svc.kioskIdentify.and.returnValue(of(asked));
+      void ctx.component.send(frames);
+      flushMicrotasks();
+      return ctx;
+    }
+
+    it('recognition alone shows the confirmation and records nothing', fakeAsync(() => {
+      const { component, svc } = recognised();
+      expect(component.step).toBe('confirm');
+      expect(component.confirmation?.checkedIn).toBeTrue();
+      expect(svc.kioskConfirm).not.toHaveBeenCalled();
+      done(component);
+    }));
+
+    it('Yes sends the confirmation token with the location pass and shows the result', fakeAsync(() => {
+      const { component, svc } = recognised();
+      svc.kioskConfirm.and.returnValue(of({ ...success, action: 2, recordedAt: '17:00' }));
+      component.confirmYes();
+      flushMicrotasks();
+      expect(svc.kioskConfirm).toHaveBeenCalledOnceWith(TOKEN, { confirmationToken: 'kconf1.tok', locationPass: 'kloc1.pass' });
+      expect(component.outcome?.ok).toBeTrue();
+      done(component);
+    }));
+
+    it('No returns to standby, tells the server, and never confirms', fakeAsync(() => {
+      const { component, svc } = recognised();
+      component.confirmNo();
+      expect(component.step).toBe('standby');
+      expect(svc.kioskCancel).toHaveBeenCalledOnceWith(TOKEN, { confirmationToken: 'kconf1.tok', timedOut: false });
+      expect(svc.kioskConfirm).not.toHaveBeenCalled();
+      done(component);
+    }));
+
+    it('no answer in time dismisses it without confirming', fakeAsync(() => {
+      const { component, svc } = recognised();
+      tick(15 * 1000);
+      expect(component.step).toBe('standby');
+      expect(svc.kioskCancel).toHaveBeenCalledOnceWith(TOKEN, { confirmationToken: 'kconf1.tok', timedOut: true });
+      expect(svc.kioskConfirm).not.toHaveBeenCalled();
+      done(component);
+    }));
+
+    it('a lost answer resends the same confirmation', fakeAsync(() => {
+      const { component, svc } = recognised();
+      svc.kioskConfirm.and.returnValue(throwError(() => ({ status: 0 })));
+      component.confirmYes();
+      flushMicrotasks();
+      expect(component.outcome?.resend).toBeTrue();
+      svc.kioskConfirm.and.returnValue(of(success));
+      component.resend();
+      flushMicrotasks();
+      expect(svc.kioskConfirm.calls.allArgs().map(a => a[1].confirmationToken)).toEqual(['kconf1.tok', 'kconf1.tok']);
+      expect(component.outcome?.ok).toBeTrue();
+      done(component);
+    }));
+  });
 
   it('keeps one installation id per browser', () => {
     const a = kioskInstallationId();
