@@ -158,7 +158,8 @@
             "tsConfig": "tsconfig.spec.json",
             "assets": [
               "src/favicon.ico",
-              "src/assets"
+              "src/assets",
+              { "glob": "*.jpg", "input": "src/testing/faces", "output": "/test-faces" }
             ],
             "styles": [
                 "node_modules/ngx-toastr/toastr.css",
