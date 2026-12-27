@@ -88,9 +88,9 @@ describe('buildNavSections()', () => {
     }
   });
 
-  it('files attendance requests by what the role does with them', () => {
-    expect(labels(build(Role.Admin.id), 'team')).toContain('Attendance requests');
-    expect(labels(build(Role.Receptionist.id), 'mine')).toContain('My attendance requests');
+  it('files the single Attendance entry by what the role does with it', () => {
+    expect(labels(build(Role.Admin.id), 'team')).toContain('Attendance');
+    expect(labels(build(Role.Receptionist.id), 'mine')).toContain('Attendance');
   });
 
   it('degrades safely for a missing, unknown or unmapped role', () => {
