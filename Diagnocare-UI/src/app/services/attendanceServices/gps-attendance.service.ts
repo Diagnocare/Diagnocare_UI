@@ -65,7 +65,12 @@ export interface FacePunchResult {
   /** The recognised employee; absent when nobody was recognised. action: 1 = check in, 2 = check out. */
   fullName?: string; userId?: number; position?: string; action?: number;
   recordedAt?: string; lateMinutes: number; workedMinutes?: number;
+  /** True when nothing has been recorded yet: the employee must confirm `action` with `confirmationToken`. */
+  requiresConfirmation?: boolean; confirmationToken?: string; confirmTimeoutSeconds?: number;
+  /** 1 = not checked in, 2 = checked in, 3 = checked out. */
+  currentStatus?: number; checkInAt?: string;
 }
+export interface FaceConfirmRequest { confirmationToken: string; locationPass: string; }
 
 export interface GpsExceptionCreate {
   exceptionType: number; action: number; locationId: number; reason: string;
@@ -230,6 +235,14 @@ export class GpsAttendanceService {
 
   kioskIdentify(deviceToken: string, body: FaceIdentifyRequest): Observable<FacePunchResult> {
     return this.http.post<FacePunchResult>(`${this.faceKiosk}/identify`, body, { headers: this.device(deviceToken) });
+  }
+
+  kioskConfirm(deviceToken: string, body: FaceConfirmRequest): Observable<FacePunchResult> {
+    return this.http.post<FacePunchResult>(`${this.faceKiosk}/confirm`, body, { headers: this.device(deviceToken) });
+  }
+
+  kioskCancel(deviceToken: string, body: { confirmationToken: string; timedOut: boolean }): Observable<void> {
+    return this.http.post<void>(`${this.faceKiosk}/cancel`, body, { headers: this.device(deviceToken) });
   }
 
   private device(token: string): HttpHeaders {
